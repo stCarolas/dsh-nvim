@@ -15,6 +15,7 @@ local workspace = require("dsh.workspace")
 
 local prompt_ui = require("dsh.ui.prompt")
 local picker = require("dsh.ui.picker")
+local markdown_ui = require("dsh.ui.markdown")
 
 --- @type table<string, table>
 local state = { sessions = {}, focus_seq = 0 }
@@ -91,6 +92,24 @@ local function view_opts(entry)
   }
 end
 
+--- Paint one view and its Markdown preview.
+---
+--- Every path that repaints a session buffer goes through here so the preview
+--- cannot drift from the view: stream snapshots, one-shot history pages, tool
+--- toggles and refreshes all publish the same entries. The preview keeps its
+--- own position, so an open preview that is not being looked at costs one
+--- buffer rewrite and no window work.
+--- @param entry table
+local function publish(entry)
+  render.render(entry.buf, entry.entries, entry.win, view_opts(entry))
+  markdown_ui.update(entry.session_id, entry.entries, {
+    title = entry.title,
+    status = entry.status,
+    show_tool_output = entry.show_tool_output ~= false,
+    show_tool_exchange = entry.show_tool_exchange ~= false,
+  })
+end
+
 --- Clip a streaming preview so the whole winbar fits the window.
 ---
 --- `chrome` is the display width of what the winbar shows around the preview —
@@ -160,7 +179,7 @@ local function apply(entry, follow_state)
   if follow_state.status then
     entry.status = follow_state.status
   end
-  render.render(entry.buf, entry.entries, entry.win, view_opts(entry))
+  publish(entry)
   update_name(entry)
   update_winbar(entry)
 end
@@ -224,7 +243,7 @@ local function load_once(ctx, session_id)
   entry.entries = built.entries
   entry.title = built.title or entry.title
   entry.status = item and item.running and "running" or "idle"
-  render.render(entry.buf, entry.entries, entry.win, view_opts(entry))
+  publish(entry)
   update_name(entry)
   update_winbar(entry)
 end
@@ -349,6 +368,9 @@ local function ensure_buffer(session_id, title)
     buffer = buf,
     once = true,
     callback = function()
+      -- The preview belongs to the view: leaving it open would show a
+      -- transcript nothing updates any more.
+      markdown_ui.close(session_id)
       local current = state.sessions[session_id]
       if current then
         current.closed = true
@@ -469,7 +491,7 @@ local function show(entry, layout)
   vim.wo[entry.win].number = false
   vim.wo[entry.win].relativenumber = false
   update_winbar(entry)
-  render.render(entry.buf, entry.entries, entry.win, view_opts(entry))
+  publish(entry)
 end
 
 local function attach_keymaps(session_id)
@@ -780,7 +802,7 @@ local function toggle_view(session_id, field, label)
 
   local shown = entry[field] ~= false
   entry[field] = not shown
-  render.render(entry.buf, entry.entries, entry.win, view_opts(entry))
+  publish(entry)
   update_winbar(entry)
   notify(("%s %s"):format(label, shown and "hidden" or "shown"))
   return entry[field]
@@ -818,6 +840,49 @@ end
 --- @return boolean|nil shown the new state, or nil when no view was found
 function M.toggle_tools(session_id)
   return toggle_view(session_id, "show_tool_exchange", "tools")
+end
+
+--- Open, re-show or close the live Markdown preview of a session view.
+---
+--- The preview is the same transcript in a read-only `filetype=markdown`
+--- buffer beside the view (`render.document`), so a Markdown renderer such as
+--- render-markdown.nvim presents it like any other document. It follows the
+--- view: stream updates and tool toggles repaint it, and closing the view
+--- closes it. Run from the preview itself the command closes it; from
+--- anywhere else it focuses an open preview, or opens one beside the session
+--- view under the cursor (then the most recently used open view).
+--- @param session_id string|nil explicit target, for mappings and scripts
+--- @return table|nil the preview view, or nil when it was closed or had no target
+function M.markdown(session_id)
+  local previewed = markdown_ui.session_of(vim.api.nvim_get_current_buf())
+  if previewed and markdown_ui.is_visible(previewed) then
+    markdown_ui.close(previewed)
+    return nil
+  end
+
+  session_id = session_id or M.current() or M.recent_view()
+  if not session_id then
+    notify("no open DSH session to preview; open one with :Dsh", vim.log.levels.WARN)
+    return nil
+  end
+
+  local entry = state.sessions[session_id]
+  if not entry or entry.closed then
+    notify("session view is not open", vim.log.levels.WARN)
+    return nil
+  end
+
+  if markdown_ui.is_visible(session_id) then
+    return markdown_ui.focus(session_id)
+  end
+
+  return markdown_ui.open(session_id, entry.entries, {
+    title = entry.title,
+    status = entry.status,
+    anchor = entry.win,
+    show_tool_output = entry.show_tool_output ~= false,
+    show_tool_exchange = entry.show_tool_exchange ~= false,
+  })
 end
 
 --- Ask DSH to stop one session's running turn.
@@ -915,6 +980,7 @@ function M.close(session_id)
     entry.follow = nil
   end
 
+  markdown_ui.close(session_id)
   if entry.win and vim.api.nvim_win_is_valid(entry.win) then
     close_view_window(entry.win)
   end
@@ -1094,6 +1160,7 @@ end
 
 --- Detach every view and close the socket; used when Neovim exits.
 function M.shutdown()
+  markdown_ui.close_all()
   for session_id, entry in pairs(state.sessions) do
     entry.closed = true
     if entry.follow then

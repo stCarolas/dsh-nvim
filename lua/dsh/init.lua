@@ -58,6 +58,9 @@ function M.setup(opts)
     tools = function()
       M.toggle_tools()
     end,
+    markdown = function()
+      M.markdown()
+    end,
     trajectory = function()
       M.trajectory()
     end,
@@ -197,6 +200,25 @@ end
 --- @return boolean|nil shown the new state, nil when no view is open
 function M.toggle_tools()
   return require("dsh.ui.chat").toggle_tools()
+end
+
+--- Show the session as a live Markdown preview.
+---
+--- The preview is a read-only `filetype=markdown` buffer beside the session
+--- view holding the same transcript (`render.document`): assistant replies as
+--- Markdown, prompts quoted, tool calls as headings with fenced output, errors
+--- and notices as callouts. It follows the view — stream updates and the tool
+--- toggles repaint it — and a Markdown renderer such as render-markdown.nvim
+--- styles it when installed. Without one the buffer shows the Markdown source.
+---
+--- `:DshMarkdown` is the command; `keymaps.global.markdown` can map it. Run
+--- from a preview buffer the command closes that preview; elsewhere it
+--- focuses an open preview, or opens one beside the session view under the
+--- cursor (then the most recently used open view).
+--- @param session_id string|nil explicit target, for mappings and scripts
+--- @return table|nil the preview view, or nil when it was closed or had no target
+function M.markdown(session_id)
+  return require("dsh.ui.chat").markdown(session_id)
 end
 
 --- Show the trajectory of a session in its own tab.

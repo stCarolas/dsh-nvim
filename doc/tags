@@ -3,6 +3,7 @@ dsh-config	dsh.txt	/*dsh-config*
 dsh-design	dsh.txt	/*dsh-design*
 dsh-keymaps	dsh.txt	/*dsh-keymaps*
 dsh-markdown	dsh.txt	/*dsh-markdown*
+dsh-markdown-preview	dsh.txt	/*dsh-markdown-preview*
 dsh-menu	dsh.txt	/*dsh-menu*
 dsh-model-mode	dsh.txt	/*dsh-model-mode*
 dsh-output	dsh.txt	/*dsh-output*

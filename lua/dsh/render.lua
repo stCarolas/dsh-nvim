@@ -1,8 +1,10 @@
---- Chat buffer rendering: entries to styled lines.
+--- Chat buffer rendering: entries to styled lines, or to a Markdown document.
 ---
 --- Assistant text is Markdown, so it goes through `dsh.markdown` for structure and
 --- inline styling, while chat chrome (message headers, tool calls) keeps its own
 --- highlight groups. Spans are applied as extmarks so each line can mix styles.
+--- `M.document` is the other projection of the same entries: Markdown source
+--- for the `:DshMarkdown` preview, where a Markdown renderer does the styling.
 local M = {}
 
 local config = require("dsh.config")
@@ -122,6 +124,8 @@ function M.define_highlights()
     DshQuote = { default = true, link = "Comment" },
     DshBullet = { default = true, link = "Special" },
     DshHr = { default = true, link = "Comment" },
+    -- Header row, top border and delimiter of a pipe table.
+    DshTableHead = { default = true, link = "Title" },
 
     -- Trajectory view (`:DshTrajectory`): a turn/step tree of one session.
     DshTrajectoryTitle = { default = true, link = "Title", bold = true },
@@ -152,11 +156,15 @@ local function lines_of(text)
 end
 
 --- Append rendered Markdown to the composition state.
-local function push_markdown(state, text)
+--- @param state table
+--- @param text string
+--- @param width integer|nil available columns, for wrapping tables
+local function push_markdown(state, text, width)
   local md = markdown.render(text, {
     code_highlight = config.options.markdown.code_highlight,
     show_language = config.options.markdown.show_language,
     max_highlight_lines = config.options.markdown.max_highlight_lines,
+    width = width,
   })
 
   local spans_by_row, virt_by_row = {}, {}
@@ -188,8 +196,9 @@ end
 --- Render entries into lines, per-line highlight groups, and styled spans.
 --- @param entries table[]
 --- @param opts {show_tool_output: boolean|nil, show_tool_exchange: boolean|nil}|nil
+--- @param width integer|nil available display columns, so tables can wrap
 --- @return {lines: string[], hl: string[], spans: table[], virt: table[]}
-function M.compose(entries, opts)
+function M.compose(entries, opts, width)
   local state = { lines = {}, hl = {}, spans = {}, virt = {} }
   local show_tool_output = tool_output_shown(opts)
   if not tool_exchange_shown(opts) then
@@ -237,7 +246,7 @@ function M.compose(entries, opts)
       if vim.trim(body) == "" then
         state.push("(no text)", nil)
       elseif use_markdown then
-        push_markdown(state, body)
+        push_markdown(state, body, width)
       else
         for _, line in ipairs(lines_of(body)) do
           state.push(line, nil)
@@ -255,7 +264,7 @@ function M.compose(entries, opts)
       if vim.trim(body) == "" then
         state.push("▍", nil)
       elseif use_markdown then
-        push_markdown(state, body)
+        push_markdown(state, body, width)
         state.lines[#state.lines] = (state.lines[#state.lines] or "") .. "▍"
       else
         for _, line in ipairs(lines_of(body)) do
@@ -322,6 +331,179 @@ function M.compose(entries, opts)
   return { lines = state.lines, hl = state.hl, spans = state.spans, virt = state.virt }
 end
 
+--- Lines of a message body, with carriage returns removed and trailing blanks
+--- dropped.
+--- @param text string|nil
+--- @return string[]
+local function body_lines(text)
+  local lines = vim.split(text or "", "\n", { plain = true })
+  for index, line in ipairs(lines) do
+    lines[index] = (line:gsub("\r$", ""))
+  end
+  while #lines > 0 and vim.trim(lines[#lines]) == "" do
+    table.remove(lines)
+  end
+  return lines
+end
+
+--- Markdown source for a session transcript.
+---
+--- This is the same projection `compose` renders, written as a Markdown
+--- document instead of styled lines: assistant replies are Markdown already
+--- and stay verbatim, prompts are quoted so their text reads as text, tool
+--- calls become headings with their output in a fenced block, and errors and
+--- notices become callouts. A Markdown renderer — render-markdown.nvim, for
+--- instance — can then present the conversation the way it presents any file,
+--- while the session buffer keeps its own rendering.
+---
+--- The tool toggles of the view apply here too, so the document says what the
+--- session buffer says: hidden output becomes one "… N lines hidden" line and
+--- hidden exchanges collapse to their run summary. A fenced block uses a fence
+--- longer than any backtick run in the body, so tool output that contains
+--- fences still reads as code.
+--- @param entries table[]
+--- @param opts {show_tool_output: boolean|nil, show_tool_exchange: boolean|nil}|nil
+--- @return string[]
+function M.document(entries, opts)
+  local out = {}
+  local show_tool_output = tool_output_shown(opts)
+  if not tool_exchange_shown(opts) then
+    entries = collapse_tool_runs(entries)
+  end
+
+  local function push(text)
+    out[#out + 1] = text
+  end
+
+  local function blank()
+    if #out > 0 and out[#out] ~= "" then
+      out[#out + 1] = ""
+    end
+  end
+
+  --- Drop line breaks so a generated heading or callout stays one line.
+  local function one_line(text)
+    return (vim.trim(((text or ""):gsub("[\r\n]+", " "))))
+  end
+
+  --- Quote a message body: prompts are echoed literally, and a quote keeps a
+  --- prompt that contains Markdown syntax from becoming document structure.
+  local function quote(text)
+    for _, line in ipairs(body_lines(text)) do
+      push(line == "" and ">" or ("> " .. line))
+    end
+  end
+
+  --- Fenced code block around arbitrary text.
+  local function fenced(text)
+    local body = body_lines(text)
+    local ticks = 3
+    for _, line in ipairs(body) do
+      for run in line:gmatch("`+") do
+        ticks = math.max(ticks, #run + 1)
+      end
+    end
+    local marker = string.rep("`", ticks)
+    push(marker)
+    for _, line in ipairs(body) do
+      push(line)
+    end
+    if #body == 0 then
+      push("(empty)")
+    end
+    push(marker)
+  end
+
+  for _, entry in ipairs(entries) do
+    if entry.role == "title" then
+      if config.options.chat.show_title ~= false then
+        blank()
+        push("# " .. one_line(entry.text))
+      end
+    elseif entry.role == "user" then
+      blank()
+      push("## ▌ You")
+      local body = body_lines(entry.text)
+      if #body > 0 then
+        blank()
+        quote(entry.text)
+      end
+    elseif entry.role == "assistant" then
+      blank()
+      push(entry.interrupted and "## ▌ Assistant (interrupted)" or "## ▌ Assistant")
+      local body = body_lines(entry.text)
+      blank()
+      if #body == 0 then
+        push("*(no text)*")
+      else
+        for _, line in ipairs(body) do
+          push(line)
+        end
+      end
+    elseif entry.role == "live" then
+      blank()
+      push("## ▌ Assistant")
+      local body = body_lines(entry.text)
+      blank()
+      if #body == 0 then
+        push("*(streaming…)*")
+      else
+        for _, line in ipairs(body) do
+          push(line)
+        end
+      end
+    elseif entry.role == "tool" then
+      blank()
+      local args = one_line(entry.text)
+      local name = entry.name or "tool"
+      push(args ~= "" and ("### ⚙ " .. name .. "(" .. args .. ")") or ("### ⚙ " .. name))
+    elseif entry.role == "tool_result" then
+      local body = body_lines(entry.text)
+      blank()
+      if not show_tool_output and not entry.is_error then
+        if #body == 0 then
+          push("*(empty)*")
+        else
+          local total = #body
+          push(("*(… %d line%s hidden)*"):format(total, total == 1 and "" or "s"))
+        end
+      else
+        if entry.is_error then
+          push("> [!WARNING] tool call failed")
+          blank()
+        end
+        fenced(entry.text)
+      end
+    elseif entry.role == "tool_summary" then
+      blank()
+      local text
+      if entry.calls > 0 then
+        text = ("%d tool call%s hidden"):format(entry.calls, entry.calls == 1 and "" or "s")
+      else
+        text = "tool output hidden"
+      end
+      if entry.failures > 0 then
+        text = text .. (", %d failed"):format(entry.failures)
+      end
+      push("> ⚙ " .. text)
+    elseif entry.role == "error" then
+      blank()
+      push("> [!ERROR] " .. one_line(entry.text))
+    elseif entry.role == "notice" then
+      blank()
+      push("> [!NOTE] " .. one_line(entry.text))
+    end
+  end
+
+  while #out > 0 and out[#out] == "" do
+    table.remove(out)
+  end
+  if #out == 0 then
+    out[1] = "_No messages yet._"
+  end
+  return out
+end
+
 --- Replace the buffer with the composed view.
 --- @param buf number
 --- @param entries table[]
@@ -332,7 +514,14 @@ function M.render(buf, entries, win, opts)
     return
   end
 
-  local composed = M.compose(entries, opts)
+  local width
+  if win and vim.api.nvim_win_is_valid(win) then
+    -- Tables wrap to the text area, not the window: number, sign and fold
+    -- columns do not belong to it.
+    local info = vim.fn.getwininfo(win)[1]
+    width = vim.api.nvim_win_get_width(win) - (info and info.textoff or 0)
+  end
+  local composed = M.compose(entries, opts, width)
   local lines = composed.lines
 
   local at_bottom = true

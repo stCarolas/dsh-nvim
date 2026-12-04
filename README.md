@@ -24,12 +24,13 @@ The retry loop copies the backoff value before the jitter is applied.
     … 42 more lines
 ```
 
-![dsh.nvim in Neovim: a session transcript streaming into the buffer on the left, the trajectory tree open in a split on the right](screenshot.png)
+![dsh.nvim in Neovim: a session transcript streaming into the buffer on the left, the trajectory tree open in a split on the right](doc/screenshot.png)
 
 Assistant output is rendered as Markdown: headings, bullet and numbered lists, task
-checkboxes, blockquotes, rules and inline emphasis are styled, fenced code is indented and
-syntax-highlighted with treesitter when that language's parser is installed, and fence
-languages appear as virtual text (never in the buffer contents). Tool results are kept
+checkboxes, blockquotes, rules and inline emphasis are styled, pipe tables are drawn as aligned
+boxes with a `DshTableHead` header, fenced code is indented and syntax-highlighted with
+treesitter when that language's parser is installed, and fence languages appear as virtual text
+(never in the buffer contents). Tool results are kept
 verbatim as a code block tabulated one level under the call (`DshCodeBlock`), truncated to
 `tool_output_lines` rows with the remainder counted — failed output keeps its error highlight.
 When a transcript gets long, `:DshOutputToggle` collapses every tool result to one
@@ -43,6 +44,10 @@ the plugin asks through `vim.ui.select` / `vim.ui.input`, so your picker plugin 
 `:DshTrajectory` opens the same session from the other side: its event log as a turn/step tree
 in a tab of its own — what each step sent, which tools ran and for how long, what a compaction
 shadowed, where the tokens went. See [Trajectory](#trajectory).
+
+`:DshMarkdown` opens the conversation itself as a Markdown document beside the view; with
+[render-markdown.nvim](https://github.com/MeanderingProgrammer/render-markdown.nvim) installed,
+that plugin styles it. See [Markdown preview](#markdown-preview).
 
 ## Requirements
 
@@ -134,6 +139,7 @@ Or manually, then `:helptags doc` and `:help dsh`.
 | `:DshRefresh` | re-open the stream and re-read history |
 | `:DshOutputToggle` | collapse or restore the tool output of the session buffer (per view) |
 | `:DshToolsToggle` | hide or show whole tool exchanges — call lines and their output (per view) |
+| `:DshMarkdown` | open or close a live Markdown preview of the session, beside its view |
 | `:DshTrajectory [session-id]` | show a session's trajectory — turns, steps, tool calls, usage — as a tree in a new tab |
 | `:DshCancel` | cancel the running turn (quiet form of `:DshInterrupt`) |
 | `:DshInterrupt` | interrupt the running turn of the session in view, from any buffer |
@@ -319,6 +325,48 @@ Neovim from treating the title as a file path relative to the cwd.
 Session views and prompt buffers are **unlisted**: they never appear in `:ls`, `:bnext` /
 `:bp`, or bufferline-style lists. You switch sessions with `:Dsh`, `:DshSessions`,
 `:DshNextChat` and the menu.
+
+## Markdown preview
+
+`:DshMarkdown` — or `keymaps.global.markdown` — opens a read-only preview of the session beside
+its view: the same transcript as a Markdown document. Assistant replies are Markdown already and
+stay verbatim, prompts are quoted, tool calls become headings with their output in a fenced
+block, and errors and notices become callouts. The preview is a `filetype=markdown` scratch
+buffer in its own window. It follows the view: stream updates, `:DshRefresh` and the
+`:DshOutputToggle` / `:DshToolsToggle` state repaint it, and closing the view closes it.
+
+Install [render-markdown.nvim](https://github.com/MeanderingProgrammer/render-markdown.nvim)
+and the preview is rendered like any other Markdown file — heading backgrounds and icons, code
+blocks with borders and language icons, tables, callouts and cursor concealment all come from
+that plugin, so the look is whatever its configuration produces. The plugin is asked to render
+on every preview update, and its own `debounce` coalesces the ticks of a streamed reply. Without
+it the buffer shows the Markdown source: still readable, searchable and renderable by whichever
+Markdown renderer you prefer; `:checkhealth dsh` says which case applies.
+
+Run the command from the preview buffer, or press `q` in it, to close the preview alone; from
+anywhere else the command focuses an open preview and opens one when there is none. Its keys act
+on the session it belongs to: `<CR>` opens the prompt, `R` refreshes history, `<C-c>` cancels the
+running turn, `<localleader>s` picks another session, and the output/tools keys toggle the
+exchange display — the same `keymaps` as the session buffer. The preview is read-only; prompts
+are typed in the session view, the prompt popup or the preview itself (its `<CR>` opens the
+prompt).
+
+Placement comes from `markdown.preview`: `split` is `"vertical"` or `"horizontal"`, and `width`
+or `height` sizes the split. The preview opens beside the session view's window when it is open,
+even when the command runs from a prompt or another tab. Its first `# title` line follows
+`chat.show_title`, like the session buffer.
+
+The preview is a plain Markdown buffer, so the session buffer's own tooling does not apply to it:
+`:DshSearch`, the dshchat outline provider and its folds stay with the session view. Use normal
+Vim search, `:grep`, or your Markdown tooling in the preview.
+
+```lua
+require("dsh").setup({
+  markdown = {
+    preview = { split = "vertical", width = 100, height = 20 },
+  },
+})
+```
 
 ## Search
 
@@ -587,6 +635,11 @@ require("dsh").setup({
     code_highlight = true,    -- treesitter highlighting inside fenced code
     show_language = true,     -- fence language as virtual text
     max_highlight_lines = 300, -- skip highlighting huge blocks
+    preview = {
+      split = "vertical",     -- "vertical" | "horizontal"
+      width = 100,            -- columns for "vertical"
+      height = 20,            -- rows for "horizontal"
+    },
   },
   chat = {
     open_in = "split",        -- "split" | "tab" | "current"
@@ -785,9 +838,15 @@ honouring `surfaceOp = replace` so compaction summaries replace the messages the
 Assistant text then goes through `lua/dsh/markdown.lua`, a small Markdown renderer that produces
 lines plus column-precise spans applied as extmarks: headings, lists, task boxes, quotes, rules,
 inline emphasis and links are styled, and fenced code is indented, grouped and highlighted with
-treesitter when that language's parser is present. Span styling sits on a higher extmark priority
-than each line's base group, so a bold word inside a heading keeps both. Prompts you type bypass
-the renderer and stay literal.
+treesitter when that language's parser is present. Pipe tables are detected by their delimiter
+row, padded by display width, boxed and wrapped to the session window. Span styling sits on a
+higher extmark priority than each line's base group, so a bold word inside a heading keeps both.
+Prompts you type bypass the renderer and stay literal.
+
+`render.document` is the second projection of the same entries: Markdown source for the
+`:DshMarkdown` preview, with prompts quoted, tool results fenced and errors and notices as
+callouts. The preview buffer is `filetype=markdown`, so a Markdown renderer does its styling —
+render-markdown.nvim is asked to re-render after every update when it is installed.
 
 **6. Trajectory.** `lua/dsh/trajectory.lua` is the other projection of the same records. Where
 `surface.lua` keeps only the model-visible conversation, it keeps the structure: `turn/start` and
@@ -812,7 +871,8 @@ optional detail body that `<CR>` expands, so the same projection serves the tree
 - The trajectory follows the session on a stream of its own, so a session shown in both a chat
   view and a trajectory tab has two `session/follow` streams open. Neither view is charged for
   the other's redraws.
-- Markdown tables are shown as source text, and code highlighting depends on the language's
+- Tables are laid out as boxes: cells wider than the window wrap, and a table too wide for even
+  one character per column stays as source text. Code highlighting depends on the language's
   treesitter parser being installed.
 - Approvals offer allow-once and reject only; permission presets and approval policies are not
   editable from Neovim. Attachments, model selection and queue editing are not exposed yet.
@@ -844,6 +904,7 @@ nvim --headless -l scripts/search_spec.lua        # transcript search rows and s
 nvim --headless -l scripts/trajectory_spec.lua    # :DshTrajectory projection, tree and tab
 nvim --headless -l scripts/output_spec.lua        # tool-output toggle: rendering, per-view state, command
 nvim --headless -l scripts/tools_spec.lua         # tool-exchange toggle, its run summaries and the output toggle
+nvim --headless -l scripts/markdown_spec.lua      # :DshMarkdown document projection, preview buffer and wiring
 nvim --headless -l scripts/ws_spec.lua            # WebSocket transport: handshake, streams, heartbeat
 nvim --headless -l scripts/smoke.lua              # boots dsh web and drives the full UI path
 ```

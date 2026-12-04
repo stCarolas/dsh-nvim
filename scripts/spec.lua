@@ -516,6 +516,120 @@ check(
 )
 vim.wo.winbar = ""
 
+-- 10g. Pipe tables are drawn as a box: padded, aligned cells with a
+-- highlighted header, so a reply's tables read as tables and not as source.
+local table_source = table.concat({
+  "| Name | Age |",
+  "| :--- | ---: |",
+  "| Ann  | 31   |",
+  "| Bob  | 7    |",
+}, "\n")
+local table_view = markdown.render(table_source, { code_highlight = false })
+local expected_table = {
+  "┌──────┬─────┐",
+  "│ Name │ Age │",
+  "├━─────┼────━┤",
+  "│ Ann  │  31 │",
+  "│ Bob  │   7 │",
+  "└──────┴─────┘",
+}
+check("table renders six lines", #table_view.lines == #expected_table, tostring(#table_view.lines))
+for index, line in ipairs(expected_table) do
+  check("table line " .. index, table_view.lines[index] == line, tostring(table_view.lines[index]))
+end
+check(
+  "table header and its borders are highlighted",
+  table_view.groups[1] == "DshTableHead"
+    and table_view.groups[2] == "DshTableHead"
+    and table_view.groups[3] == "DshTableHead"
+)
+check(
+  "table body and bottom border are plain",
+  table_view.groups[4] == nil and table_view.groups[5] == nil and table_view.groups[6] == nil
+)
+
+-- Cells keep inline styling; escaped pipes and pipes in code spans stay put.
+local styled_table = markdown.render(
+  table.concat({
+    "| **Name** | Code |",
+    "| --- | :---: |",
+    "| A \\| B | `x|y` |",
+  }, "\n"),
+  { code_highlight = false }
+)
+check("table inline text", contains(styled_table.lines, "│ Name  │ Code │"), vim.inspect(styled_table.lines))
+check("table escaped pipe", contains(styled_table.lines, "│ A | B │ x|y  │"), vim.inspect(styled_table.lines))
+check("table bold span", span_text(styled_table, "DshBold") == "Name", tostring(span_text(styled_table, "DshBold")))
+check("table code span", span_text(styled_table, "DshCode") == "x|y", tostring(span_text(styled_table, "DshCode")))
+check("table centre marker", contains(styled_table.lines, "├───────┼━────━┤"), vim.inspect(styled_table.lines))
+
+-- A table wider than the available columns shrinks and wraps its cells.
+local wrapped_table = markdown.render(
+  table.concat({
+    "| Col |",
+    "| --- |",
+    "| alpha beta gamma |",
+  }, "\n"),
+  { code_highlight = false, width = 13 }
+)
+check("wrapped table fits the width", (function()
+  for _, line in ipairs(wrapped_table.lines) do
+    if vim.fn.strdisplaywidth(line) > 13 then
+      return false
+    end
+  end
+  return true
+end)(), vim.inspect(wrapped_table.lines))
+check("wrapped table keeps every word", (function()
+  local text = table.concat(wrapped_table.lines, "\n")
+  return text:find("alpha", 1, true) and text:find("beta", 1, true) and text:find("gamma", 1, true)
+end)())
+
+local wrapped_bold = markdown.render(
+  table.concat({
+    "| Col |",
+    "| --- |",
+    "| **alpha beta gamma** |",
+  }, "\n"),
+  { code_highlight = false, width = 13 }
+)
+check("wrapped cells keep their styling", span_text(wrapped_bold, "DshBold") == "alpha", tostring(span_text(wrapped_bold, "DshBold")))
+
+-- The width reaches tables through the composed view too.
+check(
+  "compose passes the width to tables",
+  contains(render.compose({
+    { role = "assistant", text = "| Col |\n| --- |\n| alpha beta gamma |" },
+  }, nil, 13).lines, "│ alpha     │")
+)
+
+-- Indented tables keep their place, so a table nested in a list lines up.
+local indented_table = markdown.render("\t| a |\n\t| --- |\n\t| 1 |", { code_highlight = false })
+check("indented table keeps its indent", contains(indented_table.lines, "┌───┐"), vim.inspect(indented_table.lines))
+
+-- Anything that is not a well-formed table stays source text.
+local not_tables = {
+  "Title\n---",
+  "| a | b |\n| --- |\n| 1 | 2 |",
+  "| a | b | c |\n| --- | --- | --- |\n| 1 | 2 | 3 |",
+}
+for _, source in ipairs(not_tables) do
+  local rendered = markdown.render(source, { code_highlight = false, width = 10 })
+  check("not a table: " .. source:gsub("\n", " / "), not contains(rendered.lines, "┌"))
+end
+
+-- The box borders stand in for the blank lines around the table.
+local flush_table = markdown.render("Intro\n\n| a |\n| --- |\n| 1 |\n\nAfter", { code_highlight = false })
+check(
+  "table sits flush with its neighbours",
+  table.concat(flush_table.lines, "|") == "Intro|┌───┐|│ a │|├───┤|│ 1 │|└───┘|After",
+  vim.inspect(flush_table.lines)
+)
+
+render.define_highlights()
+local table_head = vim.api.nvim_get_hl(0, { name = "DshTableHead" })
+check("table head group is defined", table_head.link == "Title" or next(table_head) ~= nil, vim.inspect(table_head))
+
 -- 10. Markdown can be disabled.
 config.options.markdown.enabled = false
 local plain = compose_lines({ { role = "assistant", text = "# Release notes" } })

@@ -75,6 +75,13 @@ COMMANDS                                                        *dsh-commands*
                         calls hidden" line that still counts failed results.
                         The state is per view and starts from
                         `show_tool_exchange`; see |dsh-tools|.
+:DshMarkdown            Open or close a live Markdown preview of the session
+                        beside its view. Assistant replies stay Markdown,
+                        prompts are quoted, tool calls become headings with
+                        their output in fenced code, and errors and notices
+                        become callouts. Rendered by render-markdown.nvim
+                        when installed, Markdown source otherwise. See
+                        |dsh-markdown-preview|.
 :DshTrajectory [id]      Show the trajectory of a session — turns, steps,
                         prompts, tool calls, compactions and usage — as a tree
                         in its own tab page. Without an argument: the session
@@ -225,7 +232,8 @@ map |:DshModel|, |:DshMode| and |:DshWorkspace|. `keymaps.global.output` and
 `keymaps.global.tools` map |:DshOutputToggle| and |:DshToolsToggle|, which
 act on the view at the cursor or the most recently used one, so the toggles
 are reachable from a prompt window, a code buffer or another tab.
-`keymaps.global.trajectory` maps |:DshTrajectory|.
+`keymaps.global.trajectory` maps |:DshTrajectory|, and
+`keymaps.global.markdown` maps |:DshMarkdown|.
 
 The trajectory buffer has its own keys, documented in |dsh-trajectory|:
 `<CR>` expands the record under the cursor, and `R` / `q` reuse `keymaps.refresh`
@@ -410,6 +418,11 @@ All keys are optional; defaults shown. >lua
         code_highlight = true,  -- treesitter inside fenced code
         show_language = true,   -- fence language as virtual text
         max_highlight_lines = 300,
+        preview = {
+          split = "vertical",   -- "vertical" | "horizontal"
+          width = 100,          -- columns for "vertical"
+          height = 20,          -- rows for "horizontal"
+        },
       },
       chat = {
         open_in = "split",      -- "split" | "tab" | "current"
@@ -556,21 +569,73 @@ Rendered:
   grouped under |hl-DshCodeBlock|, with treesitter highlighting when the
   language parser is installed. The fence language appears as virtual text, so
   it never enters the buffer contents.
+- pipe tables: cells are padded to their column and aligned from the delimiter
+  row (`:---` left, `---:` right, `:---:` centre), with box-drawing borders.
+  The header row, the top border and the delimiter line use
+  |hl-DshTableHead|; body rows and the bottom border stay in normal text. A
+  table wider than the view wraps cells instead of overflowing, `\|` and
+  pipes inside backticks stay in their cell, and a table too wide for one
+  character per column is left as source text.
 - tool results: kept verbatim as a code block tabulated one level under the
   `  ⚙ name(args)` call line (four spaces, |hl-DshCodeBlock|; a failed result
   keeps `DshToolError`), truncated to `tool_output_lines` rows, with the rest
   counted on a final line. |:DshOutputToggle| collapses these bodies and
   |:DshToolsToggle| folds the whole exchange; see |dsh-tools|.
 
-Not rendered: tables are shown as source text, and `_italic_` is left alone so
-snake_case identifiers survive.
+Not rendered: `_italic_` is left alone so snake_case identifiers survive.
 
 Highlight groups are created with `default = true`, so any colourscheme or
 |dsh-config| can override them: |hl-DshH1| … |hl-DshH6|, |hl-DshBold|,
 |hl-DshItalic|, |hl-DshStrike|, |hl-DshCode|, |hl-DshCodeBlock|,
-|hl-DshCodeLang|, |hl-DshLink|, |hl-DshQuote|, |hl-DshBullet|, |hl-DshHr|.
+|hl-DshCodeLang|, |hl-DshLink|, |hl-DshQuote|, |hl-DshBullet|, |hl-DshHr|,
+|hl-DshTableHead|.
 
 Set `markdown.enabled = false` to show the raw source instead.
+
+==============================================================================
+MARKDOWN PREVIEW                                        *dsh-markdown-preview*
+
+:DshMarkdown opens a read-only preview of the session beside its view: the
+same transcript as a Markdown document (`render.document`). Assistant replies
+are Markdown already and stay verbatim; prompts are quoted, tool calls become
+`### ⚙ name(args)` headings with their output in a fenced block whose fence
+is longer than any backtick run in the output, and errors and notices become
+`> [!ERROR]` / `> [!NOTE]` callouts. The tool display of the view shapes the
+document too: hidden output becomes one "… N lines hidden" line and hidden
+exchanges collapse to their run summary, so the preview and the session
+buffer agree.
+
+With render-markdown.nvim installed the preview is rendered like any other
+Markdown file: headings, code blocks, tables, callouts and cursor concealment
+come from that plugin and its configuration. The plugin is asked to render
+after every preview update; its own `debounce` coalesces stream ticks. Without
+it the buffer shows the Markdown source, which is still readable and
+searchable, and |:checkhealth| reports which case applies. Assistant Markdown
+is passed through untouched, so LaTeX, footnotes and the rest of the syntax the
+session renderer simplifies render in the preview just as in any Markdown file.
+
+The preview follows its view: stream updates, |:DshRefresh| and the
+|:DshOutputToggle| / |:DshToolsToggle| state repaint it, and closing the view
+closes it. Run |:DshMarkdown| from the preview buffer, or press `q` in it, to
+close the preview alone; from anywhere else the command focuses an open
+preview and opens one when there is none. Its buffer is named
+`dsh-markdown://<short id>`, has `filetype=markdown`, is unlisted and is not
+written to disk.
+
+Keys in the preview act on the session it belongs to and reuse `keymaps`:
+`<CR>` opens the prompt, `R` refreshes history, `<C-c>` cancels the running
+turn, `<localleader>s` picks another session, and `output` / `tools` toggle
+the exchange display. The preview itself is read-only.
+
+`markdown.preview` places the split: `split` is "vertical" (right) or
+"horizontal" (bottom), and `width` / `height` size it. The preview opens
+beside the session view's window when it is open, even when the command runs
+from a prompt or another tab. Its first `# title` line follows
+`chat.show_title`, like the session buffer.
+
+The preview is a plain Markdown buffer: |:DshSearch|, the dshchat outline
+provider and the session buffer's folds stay with the session view. Use normal
+Vim search, |:grep| or Markdown tooling in the preview.
 
 ==============================================================================
 TOOL DISPLAY                                          *dsh-output* *dsh-tools*

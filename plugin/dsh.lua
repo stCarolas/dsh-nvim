@@ -80,6 +80,10 @@ vim.api.nvim_create_user_command("DshToolsToggle", function()
   dsh().toggle_tools()
 end, { desc = "DSH: show or hide whole tool exchanges (calls and output)" })
 
+vim.api.nvim_create_user_command("DshMarkdown", function()
+  dsh().markdown()
+end, { desc = "DSH: open, focus or close the live Markdown preview of the session (render-markdown.nvim when installed)" })
+
 vim.api.nvim_create_user_command("DshTrajectory", function(command)
   local target = vim.trim(command.args or "")
   dsh().trajectory({ session_id = target ~= "" and target or nil })

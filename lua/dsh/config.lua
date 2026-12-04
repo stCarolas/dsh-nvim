@@ -104,6 +104,20 @@ M.defaults = {
     show_language = true,
     --- Skip syntax highlighting above this many lines per block.
     max_highlight_lines = 300,
+    --- Live preview behind `:DshMarkdown`: the transcript as a Markdown
+    --- document in a read-only buffer beside the session view. Assistant
+    --- replies stay Markdown, prompts are quoted, tool calls become headings
+    --- with their output in fenced code, and errors and notices are callouts.
+    --- A Markdown renderer such as render-markdown.nvim styles it when
+    --- installed; without one the buffer shows the Markdown source.
+    preview = {
+      --- Orientation of the preview split: "vertical" (right) or "horizontal"
+      --- (bottom).
+      split = "vertical",
+      --- Size of the split: columns for "vertical", rows for "horizontal".
+      width = 100,
+      height = 20,
+    },
   },
 
   --- Transcript search behind `:DshSearch` and the `search` keymap.
@@ -396,6 +410,31 @@ function M.validate()
     end
     trajectory.detail_lines = dimension(trajectory.detail_lines, trajectory_defaults.detail_lines, 1)
     trajectory.preview_chars = dimension(trajectory.preview_chars, trajectory_defaults.preview_chars, 16)
+  end
+
+  local markdown = M.options.markdown
+  local markdown_defaults = M.defaults.markdown
+  if type(markdown) ~= "table" then
+    M.options.markdown = vim.deepcopy(markdown_defaults)
+    warn("markdown config must be a table; using the defaults")
+  else
+    local preview = markdown.preview
+    if type(preview) ~= "table" then
+      markdown.preview = vim.deepcopy(markdown_defaults.preview)
+      warn("markdown.preview config must be a table; using the defaults")
+    else
+      if preview.split ~= "vertical" and preview.split ~= "horizontal" then
+        local invalid = preview.split
+        preview.split = markdown_defaults.preview.split
+        warn(
+          (
+            "markdown.preview.split must be \"vertical\" or \"horizontal\" (got %s); using %q"
+          ):format(vim.inspect(invalid), preview.split)
+        )
+      end
+      preview.width = dimension(preview.width, markdown_defaults.preview.width, 10)
+      preview.height = dimension(preview.height, markdown_defaults.preview.height, 3)
+    end
   end
 
   return M.options

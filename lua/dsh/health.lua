@@ -77,6 +77,13 @@ function M.check()
     vim.health.info("dshchat Tree-sitter parser missing; run `:TSInstall dshchat` or scripts/build_parser.sh")
   end
 
+  local has_render_markdown = pcall(require, "render-markdown")
+  if has_render_markdown then
+    vim.health.ok("render-markdown.nvim found; `:DshMarkdown` previews are rendered by it")
+  else
+    vim.health.info("render-markdown.nvim not found; `:DshMarkdown` shows the Markdown source unrendered")
+  end
+
   vim.health.start("dsh.nvim transports")
   vim.health.info("HTTP  POST /api/<namespace>/<method> for unary calls (list, create, page, prompt, cancel, workspace)")
   vim.health.info("WS    /api/remote.mux logical streams for session/follow and $events")
